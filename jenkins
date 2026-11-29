@@ -1,0 +1,74 @@
+
+pipeline {
+    agent any
+
+    environment {
+        IMAGE_NAME = 'my-website'
+        CONTAINER_NAME = 'my-website'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                git branch: 'main',
+                    url: 'https://github.com/MUHIBULLAH0/jenkin-cicd-pipelines.git'
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh '''
+                    docker build -t my-website:latest .
+                '''
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh '''
+                    docker rm -f website-test || true
+
+                    docker run -d \
+                        --name website-test \
+                        -p 8081:80 \
+                        my-website:latest
+
+                    sleep 3
+
+                    curl --fail http://localhost:8081
+
+                    docker rm -f website-test
+                '''
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                sh '''
+                    docker rm -f my-website || true
+
+                    docker run -d \
+                        --name my-website \
+                        --restart unless-stopped \
+                        -p 80:80 \
+                        my-website:latest
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker rm -f website-test || true'
+        }
+
+        success {
+            echo 'SUCCESS: Website deployed!'
+        }
+
+        failure {
+            echo 'FAILED: Check Jenkins Console Output.'
+        }
+    }
+}
