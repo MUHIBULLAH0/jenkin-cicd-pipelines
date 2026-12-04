@@ -15,41 +15,53 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Copy Code and Deploy on EC2
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Docker Image
+        run: |
+          docker build \
+            -t muhibullah00017/my-website:latest \
+            -t muhibullah00017/my-website:${{ github.sha }} .
+
+      - name: Test Docker Image
+        run: |
+          docker run -d --name website-test -p 8081:80 muhibullah00017/my-website:latest
+          sleep 5
+          curl --fail http://localhost:8081
+          docker rm -f website-test
+
+      - name: Push Image to Docker Hub
+        run: |
+          docker push muhibullah00017/my-website:latest
+          docker push muhibullah00017/my-website:${{ github.sha }}
+
+      - name: Deploy on EC2
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/ec2.pem
           chmod 600 ~/.ssh/ec2.pem
-
-          tar --exclude=.git --exclude=.github -czf "$RUNNER_TEMP/app.tar.gz" .
-          
-          scp -o StrictHostKeyChecking=no \
-            -i ~/.ssh/ec2.pem \
-            "$RUNNER_TEMP/app.tar.gz" \
-            ${{ secrets.EC2_USERNAME }}@${{ secrets.EC2_HOST }}:~/app.tar.gz
 
           ssh -o StrictHostKeyChecking=no \
             -i ~/.ssh/ec2.pem \
             ${{ secrets.EC2_USERNAME }}@${{ secrets.EC2_HOST }} 'bash -s' <<'ENDSSH'
           set -e
 
-          mkdir -p ~/jenkin-cicd-pipelines
-          tar -xzf ~/app.tar.gz -C ~/jenkin-cicd-pipelines
-          cd ~/jenkin-cicd-pipelines
+          echo "PULLING NEW IMAGE"
+          docker pull muhibullah00017/my-website:${{ github.sha }}
 
-          echo "BUILDING IMAGE"
-          docker build -t my-website:latest .
-
-          echo "TESTING WEBSITE"
-          docker rm -f website-test || true
-          docker run -d --name website-test -p 8081:80 my-website:latest
-          sleep 5
-          curl --fail http://localhost:8081
-          docker rm -f website-test
-
-          echo "DEPLOYING WEBSITE"
+          echo "REMOVING OLD CONTAINER"
           docker rm -f my-website || true
-          docker run -d --name my-website --restart unless-stopped -p 80:80 my-website:latest
 
-          echo "WEBSITE DEPLOYED SUCCESSFULLY"
+          echo "DEPLOYING NEW CONTAINER"
+          docker run -d \
+            --name my-website \
+            --restart unless-stopped \
+            -p 80:80 \
+            muhibullah00017/my-website:${{ github.sha }}
+
+          echo "DEPLOYMENT SUCCESSFUL"
           ENDSSH
